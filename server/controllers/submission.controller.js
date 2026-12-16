@@ -5,6 +5,11 @@ const Submission  = require("../models/Submission");
 const Project     = require("../models/Project");
 const User        = require("../models/User");
 const { sendDeliverableNotification } = require("../services/email.service");
+const {
+  assertProjectFreelancer,
+  assertProjectClient,
+  assertProjectParticipant,
+} = require("../utils/projectAccess");
 
 /**
  * Freelancer submits project deliverables
@@ -14,6 +19,8 @@ exports.createSubmission = asyncHandler(async (req, res) => {
 
   const project = await Project.findById(projectId);
   if (!project) throw new ApiError(404, "Project not found");
+
+  assertProjectFreelancer(project, req.user, "Only the assigned freelancer or an admin can submit deliverables");
 
   // Get current version count for this project
   const previousSubmissionsCount = await Submission.countDocuments({ project: projectId });
@@ -57,6 +64,10 @@ exports.requestRevision = asyncHandler(async (req, res) => {
   const submission = await Submission.findById(submissionId);
   if (!submission) throw new ApiError(404, "Submission not found");
 
+  const project = await Project.findById(submission.project);
+  if (!project) throw new ApiError(404, "Project not found");
+  assertProjectClient(project, req.user, "Only the project client or an admin can request revisions");
+
   submission.status = "revision_requested";
   submission.clientFeedback = clientFeedback || "Revisions requested";
   submission.reviewedAt = new Date();
@@ -77,6 +88,9 @@ exports.approveSubmission = asyncHandler(async (req, res) => {
 
   const submission = await Submission.findById(submissionId).populate("project");
   if (!submission) throw new ApiError(404, "Submission not found");
+  if (!submission.project) throw new ApiError(404, "Associated project not found");
+
+  assertProjectClient(submission.project, req.user, "Only the project client or an admin can approve deliverables");
 
   submission.status = "approved";
   submission.clientFeedback = clientFeedback || "Deliverable approved!";
@@ -99,6 +113,10 @@ exports.approveSubmission = asyncHandler(async (req, res) => {
  * Get submissions for a project
  */
 exports.getProjectSubmissions = asyncHandler(async (req, res) => {
+  const project = await Project.findById(req.params.projectId);
+  if (!project) throw new ApiError(404, "Project not found");
+  assertProjectParticipant(project, req.user, "You are not authorized to view submissions for this project");
+
   const submissions = await Submission.find({ project: req.params.projectId })
     .populate("freelancer", "name email avatar")
     .sort({ version: -1 });

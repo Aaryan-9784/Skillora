@@ -4,6 +4,7 @@ const User       = require("../models/User");
 const Message    = require("../models/Message");
 const Conversation = require("../models/Conversation");
 const logger     = require("../utils/logger");
+const { corsOriginValidator } = require("./cors");
 
 let io = null;
 const userSockets = new Map(); // Map<userId, Set<socketId>>
@@ -12,7 +13,7 @@ const activeCalls = new Map(); // Map<callKey, { caller, receiver, type, project
 const initSocket = (httpServer) => {
   io = new Server(httpServer, {
     cors: {
-      origin:      (origin, callback) => callback(null, true),
+      origin:      corsOriginValidator,
       credentials: true,
     },
     pingInterval: 15000,

@@ -5,15 +5,21 @@ const Dispute     = require("../models/Dispute");
 const Project     = require("../models/Project");
 const Escrow      = require("../models/Escrow");
 const User        = require("../models/User");
+const { assertProjectParticipant } = require("../utils/projectAccess");
 
 /**
  * Raise a dispute for a project
  */
 exports.createDispute = asyncHandler(async (req, res) => {
   const { projectId, reason, description, evidence } = req.body;
+  if (!reason?.trim() || !description?.trim()) {
+    throw new ApiError(400, "Dispute reason and description are required");
+  }
 
   const project = await Project.findById(projectId);
   if (!project) throw new ApiError(404, "Project not found");
+
+  assertProjectParticipant(project, req.user, "Only project participants can raise a dispute");
 
   const clientUser = project.clientUser || project.owner;
   const freelancerUser = project.assignedFreelancer || project.owner;
@@ -126,6 +132,10 @@ exports.resolveDispute = asyncHandler(async (req, res) => {
  * Seed sample disputes for Admin testing (Admin only)
  */
 exports.seedSampleDisputes = asyncHandler(async (req, res) => {
+  if (process.env.NODE_ENV === "production") {
+    throw new ApiError(403, "Seed endpoint is disabled in production");
+  }
+
   // Find or create sample projects/users to bind sample disputes to
   let sampleProject = await Project.findOne();
   let clientUser = req.user;
@@ -136,7 +146,7 @@ exports.seedSampleDisputes = asyncHandler(async (req, res) => {
       title: "Full-Stack SaaS Platform Modernization",
       category: "Web Development",
       budget: 4500,
-      status: "in_progress",
+      status: "active",
       owner: req.user._id,
       clientUser: req.user._id,
     });

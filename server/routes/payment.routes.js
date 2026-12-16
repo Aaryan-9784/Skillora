@@ -2,6 +2,7 @@ const router = require("express").Router();
 const {
   createRazorpayOrder,
   verifyRazorpayPayment,
+  handleRazorpayWebhook,
   createPayment,
   getPayments,
   getPayment,
@@ -9,6 +10,9 @@ const {
   getEarningsSummary,
 } = require("../controllers/payment.controller");
 const { protect } = require("../middlewares/auth.middleware");
+
+// Public server-to-server webhook (verified via X-Razorpay-Signature)
+router.post("/razorpay/webhook", handleRazorpayWebhook);
 
 router.use(protect);
 

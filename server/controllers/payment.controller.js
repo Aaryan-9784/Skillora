@@ -12,6 +12,12 @@ const verifyRazorpayPayment = asyncHandler(async (req, res) => {
   ApiResponse.success(res, "Razorpay payment verified successfully", result);
 });
 
+const handleRazorpayWebhook = asyncHandler(async (req, res) => {
+  const signature = req.headers["x-razorpay-signature"];
+  const result = await paymentService.handleRazorpayWebhook(req.rawBody || req.body, signature);
+  ApiResponse.success(res, "Webhook processed", result);
+});
+
 const createPayment = asyncHandler(async (req, res) => {
   const payment = await paymentService.createPayment(req.user._id, req.body);
   ApiResponse.created(res, "Payment recorded", { payment });
@@ -40,6 +46,7 @@ const getEarningsSummary = asyncHandler(async (req, res) => {
 module.exports = {
   createRazorpayOrder,
   verifyRazorpayPayment,
+  handleRazorpayWebhook,
   createPayment,
   getPayments,
   getPayment,

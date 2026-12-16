@@ -201,8 +201,9 @@ const App = () => {
           duration: 1800,
         }}
       />
-      <Suspense fallback={<PageLoader />}>
-        <Routes>
+      <ErrorBoundary>
+        <Suspense fallback={<PageLoader />}>
+          <Routes>
           {/* Public */}
           <Route path="/" element={<Landing />} />
           <Route element={<MainLayout />}>
@@ -262,7 +263,8 @@ const App = () => {
 
           <Route path="*" element={<NotFoundRedirect />} />
         </Routes>
-      </Suspense>
+        </Suspense>
+      </ErrorBoundary>
     </CallProvider>
   );
 };
