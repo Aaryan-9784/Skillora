@@ -11,6 +11,7 @@ const errorMiddleware = (err, req, res, next) => {
       success: false,
       message: err.message,
       errors: err.errors,
+      requestId: req.requestId,
     });
   }
 
@@ -47,6 +48,7 @@ const errorMiddleware = (err, req, res, next) => {
     success: false,
     message: process.env.NODE_ENV === "production" ? "Internal server error" : err.message,
     errors: [],
+    requestId: req.requestId,
   });
 };
 

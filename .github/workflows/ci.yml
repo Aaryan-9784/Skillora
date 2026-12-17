@@ -1,0 +1,67 @@
+name: Skillora CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  server-test-and-lint:
+    name: Server Tests & Lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install server dependencies
+        run: npm ci
+
+      - name: Run server Jest test suite
+        env:
+          NODE_ENV: test
+          MONGO_URI: mongodb://127.0.0.1:27017/skillora_ci
+          JWT_ACCESS_SECRET: ci_access_secret_key_for_tests_12345
+          JWT_REFRESH_SECRET: ci_refresh_secret_key_for_tests_12345
+        run: npm test
+
+      - name: Lint upgraded server modules
+        run: npx eslint app.js config/cors.js controllers/escrow.controller.js controllers/dispute.controller.js controllers/submission.controller.js controllers/payment.controller.js services/payment.service.js routes/payment.routes.js utils/projectAccess.js utils/withTransaction.js
+
+  client-build-and-lint:
+    name: Client Build & Lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install client dependencies
+        run: npm ci
+
+      - name: Lint App entrypoint
+        run: npx eslint src/App.jsx
+
+      - name: Build production Vite bundle
+        run: npm run build

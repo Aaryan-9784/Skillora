@@ -4,6 +4,7 @@ const User       = require("../models/User");
 const ApiError   = require("../utils/ApiError");
 const notify     = require("../utils/notify");
 const QueryBuilder = require("../utils/queryBuilder");
+const cache        = require("../utils/cache");
 const { sendProposalNotification } = require("./email.service");
 
 /**
@@ -29,6 +30,8 @@ const postClientProject = async (clientUser, data) => {
     refModel: "Project",
     refId: project._id,
   });
+
+  await cache.delByPrefix("marketplace:projects:");
 
   return project;
 };
@@ -61,17 +64,20 @@ const getOpenProjects = async (reqQuery = {}) => {
   delete cleanReqQuery.minBudget;
   delete cleanReqQuery.maxBudget;
 
-  const baseQuery = Project.find(filter);
-  return new QueryBuilder(baseQuery, cleanReqQuery)
-    .filter()
-    .search(["title", "description", "category", "requiredSkills"])
-    .sort("-createdAt")
-    .paginate(parseInt(reqQuery.limit, 10) || 50)
-    .lean()
-    .populate("clientUser", "name email company avatar")
-    .populate("owner", "name email company avatar")
-    .populate("clientId", "name company avatar")
-    .exec();
+  const cacheKey = `marketplace:projects:${JSON.stringify(reqQuery)}`;
+  return cache.getOrSet(cacheKey, 30, () => {
+    const baseQuery = Project.find(filter);
+    return new QueryBuilder(baseQuery, cleanReqQuery)
+      .filter()
+      .search(["title", "description", "category", "requiredSkills"])
+      .sort("-createdAt")
+      .paginate(parseInt(reqQuery.limit, 10) || 50)
+      .lean()
+      .populate("clientUser", "name email company avatar")
+      .populate("owner", "name email company avatar")
+      .populate("clientId", "name company avatar")
+      .exec();
+  });
 };
 
 /**

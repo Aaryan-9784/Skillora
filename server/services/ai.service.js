@@ -5,6 +5,14 @@ const Task    = require("../models/Task");
 const Invoice = require("../models/Invoice");
 const Skill   = require("../models/Skill");
 const logger  = require("../utils/logger");
+const CircuitBreaker = require("../utils/circuitBreaker");
+
+const geminiBreaker = new CircuitBreaker({
+  name:             "gemini-ai",
+  failureThreshold: 3,
+  resetTimeoutMs:   30000,
+  timeoutMs:        25000,
+});
 
 // ── Gemini client (lazy init) ─────────────────────────────
 let _genAI = null;
@@ -229,7 +237,7 @@ const streamChat = async ({ userId, messages, feature = "chat", projectId, model
           safetySettings:   SAFETY_SETTINGS,
         });
 
-        streamResult = await chat.sendMessageStream(userText);
+        streamResult = await geminiBreaker.exec(() => chat.sendMessageStream(userText));
         activeModel = mName;
         break;
       } catch (err) {
@@ -332,7 +340,7 @@ const complete = async (prompt, systemOverride) => {
   );
 
   const fullPrompt = `${systemOverride || SYSTEM_PROMPT}\n\n---\n\n${prompt}`;
-  const result     = await model.generateContent(fullPrompt);
+  const result     = await geminiBreaker.exec(() => model.generateContent(fullPrompt));
   return result.response.text().trim();
 };
 
@@ -453,4 +461,5 @@ module.exports = {
   getChatHistory,
   submitFeedback,
   buildUserContext,
+  getBreakerState: () => geminiBreaker.getState(),
 };

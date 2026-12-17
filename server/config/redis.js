@@ -1,67 +1,45 @@
-const Redis  = require("ioredis");
+const Redis = require("ioredis");
 const logger = require("../utils/logger");
 
-let client = null;
+let redisClient = null;
+let redisReady = false;
 
-const getRedis = () => {
-  if (!client) {
-    if (!process.env.REDIS_URL) {
-      // Return a no-op cache when Redis is not configured
-      return null;
-    }
-    client = new Redis(process.env.REDIS_URL, {
-      maxRetriesPerRequest: 3,
+const getRedisClient = () => {
+  if (!process.env.REDIS_URL) return null;
+
+  if (!redisClient) {
+    redisClient = new Redis(process.env.REDIS_URL, {
       lazyConnect: true,
-      enableOfflineQueue: false,
+      maxRetriesPerRequest: 2,
+      enableReadyCheck: true,
+      retryStrategy: (times) => (times > 3 ? null : Math.min(times * 200, 1000)),
     });
-    client.on("error", (err) => logger.warn(`Redis error: ${err.message}`));
-    client.on("connect", () => logger.info("Redis connected"));
+
+    redisClient.on("ready", () => {
+      redisReady = true;
+      logger.info("[Redis] Connected and ready");
+    });
+
+    redisClient.on("error", (err) => {
+      redisReady = false;
+      logger.warn(`[Redis] Connection warning: ${err.message}`);
+    });
+
+    redisClient.on("close", () => {
+      redisReady = false;
+    });
+
+    redisClient.connect().catch((err) => {
+      logger.warn(`[Redis] Initial connect failed (using memory fallback): ${err.message}`);
+    });
   }
-  return client;
+
+  return redisReady ? redisClient : null;
 };
 
-/**
- * Get a cached value. Returns null if Redis unavailable or key missing.
- */
-const cacheGet = async (key) => {
-  const r = getRedis();
-  if (!r) return null;
-  try {
-    const val = await r.get(key);
-    return val ? JSON.parse(val) : null;
-  } catch { return null; }
-};
+const isRedisReady = () => redisReady;
 
-/**
- * Set a cached value with TTL in seconds.
- */
-const cacheSet = async (key, value, ttlSeconds = 300) => {
-  const r = getRedis();
-  if (!r) return;
-  try {
-    await r.setex(key, ttlSeconds, JSON.stringify(value));
-  } catch { /* silent */ }
+module.exports = {
+  getRedisClient,
+  isRedisReady,
 };
-
-/**
- * Delete a cached key or pattern.
- */
-const cacheDel = async (key) => {
-  const r = getRedis();
-  if (!r) return;
-  try { await r.del(key); } catch { /* silent */ }
-};
-
-/**
- * Delete all keys matching a pattern (e.g. "dashboard:userId:*").
- */
-const cacheDelPattern = async (pattern) => {
-  const r = getRedis();
-  if (!r) return;
-  try {
-    const keys = await r.keys(pattern);
-    if (keys.length) await r.del(...keys);
-  } catch { /* silent */ }
-};
-
-module.exports = { getRedis, cacheGet, cacheSet, cacheDel, cacheDelPattern };

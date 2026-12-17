@@ -4,6 +4,7 @@ const ApiError    = require("../utils/ApiError");
 const Submission  = require("../models/Submission");
 const Project     = require("../models/Project");
 const User        = require("../models/User");
+const jobQueue    = require("../utils/jobQueue");
 const { sendDeliverableNotification } = require("../services/email.service");
 const {
   assertProjectFreelancer,
@@ -41,12 +42,16 @@ exports.createSubmission = asyncHandler(async (req, res) => {
     await project.save();
   }
 
-  // Send Deliverable Email Card to Client
+  // Enqueue Deliverable Email Card to Client with retries
   const clientUserId = project.clientUser || project.owner;
   if (clientUserId) {
     User.findById(clientUserId).select("name email").then((clientUserObj) => {
       if (clientUserObj?.email) {
-        sendDeliverableNotification(clientUserObj.email, clientUserObj.name, submission, project, "submitted").catch(() => {});
+        jobQueue.enqueue(
+          "email:deliverable_submitted",
+          () => sendDeliverableNotification(clientUserObj.email, clientUserObj.name, submission, project, "submitted"),
+          { maxAttempts: 3, baseDelayMs: 1000 }
+        );
       }
     }).catch(() => {});
   }
@@ -97,11 +102,15 @@ exports.approveSubmission = asyncHandler(async (req, res) => {
   submission.reviewedAt = new Date();
   await submission.save();
 
-  // Send Deliverable Approved Email Card to Freelancer
+  // Enqueue Deliverable Approved Email Card to Freelancer with retries
   if (submission.freelancer) {
     User.findById(submission.freelancer).select("name email").then((freelancerObj) => {
       if (freelancerObj?.email) {
-        sendDeliverableNotification(freelancerObj.email, freelancerObj.name, submission, submission.project, "approved").catch(() => {});
+        jobQueue.enqueue(
+          "email:deliverable_approved",
+          () => sendDeliverableNotification(freelancerObj.email, freelancerObj.name, submission, submission.project, "approved"),
+          { maxAttempts: 3, baseDelayMs: 1000 }
+        );
       }
     }).catch(() => {});
   }

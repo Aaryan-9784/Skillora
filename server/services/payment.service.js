@@ -9,6 +9,7 @@ const ApiError   = require("../utils/ApiError");
 const QueryBuilder = require("../utils/queryBuilder");
 const notify     = require("../utils/notify");
 const withTransaction = require("../utils/withTransaction");
+const jobQueue   = require("../utils/jobQueue");
 const { sendPaymentReceipt } = require("./email.service");
 
 const getRazorpayInstance = () => {
@@ -135,10 +136,14 @@ const verifyRazorpayPayment = async (userId, { razorpay_order_id, razorpay_payme
     refId:     paymentObj._id,
   });
 
-  // Send Payment Receipt Email Card
+  // Enqueue Payment Receipt Email with automatic retries
   const recipientUser = await User.findById(recipientUserId).select("name email");
   if (recipientUser) {
-    sendPaymentReceipt(recipientUser, paymentObj).catch(() => {});
+    jobQueue.enqueue(
+      "email:payment_receipt",
+      () => sendPaymentReceipt(recipientUser, paymentObj),
+      { maxAttempts: 3, baseDelayMs: 1000 }
+    );
   }
 
   try {

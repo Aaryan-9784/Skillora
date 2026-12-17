@@ -8,6 +8,7 @@ const mongoSanitize = require("express-mongo-sanitize");
 const passport      = require("./config/passport");
 
 const errorMiddleware = require("./middlewares/error.middleware");
+const { requestIdMiddleware } = require("./middlewares/requestId");
 const { apiLimiter }  = require("./middlewares/rateLimiter");
 
 // Routes
@@ -37,6 +38,9 @@ const app = express();
 // Enable trust proxy for reverse proxies (Render, Heroku, Cloudflare, etc.)
 app.set("trust proxy", 1);
 
+// ── Request Correlation ID ────────────────────────────────
+app.use(requestIdMiddleware);
+
 // ── Security headers ──────────────────────────────────────
 app.use(helmet({
   crossOriginEmbedderPolicy: false,
@@ -47,9 +51,10 @@ app.use(helmet({
 const { corsOriginValidator } = require("./config/cors");
 
 app.use(cors({
-  origin:      corsOriginValidator,
-  credentials: true,
-  methods:     ["GET","POST","PUT","PATCH","DELETE","OPTIONS"],
+  origin:         corsOriginValidator,
+  credentials:    true,
+  methods:        ["GET","POST","PUT","PATCH","DELETE","OPTIONS"],
+  exposedHeaders: ["X-Request-ID"],
 }));
 
 // ── Request parsing ───────────────────────────────────────

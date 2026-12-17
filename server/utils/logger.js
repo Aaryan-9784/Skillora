@@ -1,8 +1,11 @@
 const { createLogger, format, transports } = require("winston");
 const { combine, timestamp, printf, colorize, errors } = format;
+const { getRequestId } = require("../middlewares/requestId");
 
 const logFormat = printf(({ level, message, timestamp, stack }) => {
-  return `${timestamp} [${level}]: ${stack || message}`;
+  const reqId = getRequestId();
+  const reqTag = reqId ? ` [req:${reqId}]` : "";
+  return `${timestamp} [${level}]${reqTag}: ${stack || message}`;
 });
 
 const logger = createLogger({
