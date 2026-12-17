@@ -83,6 +83,7 @@ Skillora is fully deployed on production cloud infrastructure with continuous de
   - [4. Cross-Cutting Capabilities](#4--cross-cutting-capabilities)
 - [System Architecture](#-system-architecture)
   - [High-Level Topology](#high-level-topology)
+  - [System Design Concepts Explained Simply](#-system-design-concepts-explained-simply)
   - [Real-Time Event & WebRTC Signaling Flow](#real-time-event--webrtc-signaling-flow)
   - [Payment & Escrow State Machine](#payment--escrow-state-machine)
 - [Security & Compliance Posture](#-security--compliance-posture)
@@ -173,6 +174,7 @@ Traditional freelancer workflows require stitching together disjointed point sol
 graph TB
     subgraph ClientLayer["🖥 Client Layer (Vite 5 + React 18) - Hosted on Vercel"]
         SPA["Single Page App (React 18)"]
+        ErrBound["ErrorBoundary Fault Isolation"]
         ZStore["Zustand State Stores (13 Stores)"]
         TokenCache["In-Memory Token Cache (tokenStore.js)"]
         WebRTCClient["WebRTC Peer Engine"]
@@ -180,42 +182,71 @@ graph TB
     end
 
     subgraph GatewayLayer["🛡 Security & Gateway Layer - Hosted on Render"]
+        ReqID["Correlation ID (X-Request-ID)"]
+        CorsGuard["Strict CORS Allowlist (cors.js)"]
         Helmet["Helmet Security Headers"]
         RateLimit["Rate Limiting (express-rate-limit)"]
         Sanitize["Sanitizers (Mongo Sanitize, XSS Clean)"]
-        AuthMiddleware["JWT & RBAC Gatekeeper"]
+        AuthMiddleware["JWT, RBAC & ABAC Ownership Guard"]
     end
 
     subgraph ServiceLayer["⚙️ Core Application Tier (Node.js + Express)"]
-        Router["Express REST API (20 Route Groups)"]
+        Router["Express REST API (21 Route Groups)"]
         SocketServer["Socket.io Real-Time Hub"]
+        TxEngine["ACID Transactions (withTransaction.js)"]
+        Breaker["Circuit Breaker (circuitBreaker.js)"]
+        JobQueue["Async Job Queue & DLQ (jobQueue.js)"]
         CronEngine["node-cron Automated Schedulers"]
         AIService["Gemini AI Streaming Engine"]
     end
 
     subgraph DataLayer["🗄 Storage & External Providers"]
         MongoDB[("MongoDB 8 Atlas\n(20 Collections)")]
-        RedisCache[("Redis Cache\n& Pub/Sub")]
-        GeminiAPI["Google Gemini 1.5"]
-        RazorpayGateway["Razorpay Payments"]
+        RedisCache[("Redis Cache-Aside\n(Memory Fallback)")]
+        GeminiAPI["Google Gemini 2.5"]
+        RazorpayGateway["Razorpay Payments + Webhooks"]
         CloudinaryCDN["Cloudinary Media CDN"]
         NodemailerSMTP["Nodemailer Email Gateway"]
     end
 
+    SPA --> ErrBound
     SPA -->|"REST Requests"| GatewayLayer
     SPA <-->|"WebSockets (WSS)"| SocketServer
     SPA <-->|"P2P Media Stream"| WebRTCClient
-    
+
     GatewayLayer --> Router
     Router --> ServiceLayer
-    
-    ServiceLayer <--> MongoDB
+
+    ServiceLayer --> TxEngine
+    TxEngine <--> MongoDB
     ServiceLayer <--> RedisCache
-    ServiceLayer -->|"SSE Stream"| GeminiAPI
-    ServiceLayer -->|"Order Verification"| RazorpayGateway
+    AIService --> Breaker
+    Breaker -->|"SSE Stream"| GeminiAPI
+    ServiceLayer -->|"Order + Webhook Verification"| RazorpayGateway
     ServiceLayer -->|"Asset Upload"| CloudinaryCDN
-    ServiceLayer -->|"Transactional Mail"| NodemailerSMTP
+    ServiceLayer --> JobQueue
+    JobQueue -->|"Retries + DLQ"| NodemailerSMTP
 ```
+
+### 🧠 System Design Concepts Explained Simply
+
+Anyone reading this repository can understand how **Skillora** works in the real world through these core system design patterns:
+
+| Concept | Plain-English Explanation | Where It Lives |
+| :--- | :--- | :--- |
+| **1. Layered Modular Monolith** | Cleanly separates HTTP routing, validation, business logic, and database schemas (`Routes → Middlewares → Controllers → Services → Models`). | `server/routes/`, `server/controllers/`, `server/services/` |
+| **2. Dual-Token JWT + Silent Refresh Queue** | Access tokens (`15m`) live only in browser RAM; refresh tokens (`7d`) sit in `HttpOnly` cookies. Concurrent `401` calls wait in a queue while one `/auth/refresh` call runs. | [`client/src/services/api.js`](client/src/services/api.js), [`server/middlewares/auth.middleware.js`](server/middlewares/auth.middleware.js) |
+| **3. RBAC + ABAC Ownership Guard** | Checks **both** user role (`freelancer`, `client`, `admin`) **and** whether the user actually owns/participates in that specific project before touching escrow, disputes, or deliverables. | [`server/utils/projectAccess.js`](server/utils/projectAccess.js) |
+| **4. Strict CORS Allowlisting** | Only trusted frontend domains (production Vercel, preview URLs, and localhost) can talk to REST and Socket.io APIs. | [`server/config/cors.js`](server/config/cors.js) |
+| **5. ACID Multi-Document Transactions** | Financial operations (releasing escrow, recording invoice payments) update multiple collections all-or-nothing via `mongoose.startSession()`. | [`server/utils/withTransaction.js`](server/utils/withTransaction.js) |
+| **6. Idempotency & Payment Webhooks** | Server-to-server Razorpay webhooks (`POST /api/payments/razorpay/webhook`) verify `X-Razorpay-Signature` and deduplicate `transactionId` so payments never get missed or doubled. | [`server/services/payment.service.js`](server/services/payment.service.js) |
+| **7. Cache-Aside Pattern (Redis + Fallback)** | Hot marketplace queries check Redis (`ioredis`) first (30s TTL) and fall back cleanly to an in-memory TTL store if `REDIS_URL` is not configured. | [`server/config/redis.js`](server/config/redis.js), [`server/utils/cache.js`](server/utils/cache.js) |
+| **8. Async Job Queue + Exponential Backoff + DLQ** | Payment receipts and deliverable emails run off the HTTP thread, retry automatically with exponential backoff, and log exhausted failures to a Dead Letter Queue. | [`server/utils/jobQueue.js`](server/utils/jobQueue.js) |
+| **9. Circuit Breaker + Timeout Guard** | Protects Gemini AI calls (`CLOSED → OPEN → HALF_OPEN`): if Gemini fails 3 times or hangs >25s, requests fail fast (`503`/`504`) instead of stalling the server. | [`server/utils/circuitBreaker.js`](server/utils/circuitBreaker.js), [`server/services/ai.service.js`](server/services/ai.service.js) |
+| **10. Distributed Tracing (`X-Request-ID`)** | Every HTTP request gets a unique correlation ID via `AsyncLocalStorage`, automatically attached to response headers, error JSON, and every Winston log line. | [`server/middlewares/requestId.js`](server/middlewares/requestId.js), [`server/utils/logger.js`](server/utils/logger.js) |
+| **11. Signaling vs. Media Plane (WebRTC)** | Socket.io relays lightweight SDP/ICE handshake messages; heavy audio/video/screen-share streams flow peer-to-peer. | [`server/config/socket.js`](server/config/socket.js), [`client/src/context/CallContext.jsx`](client/src/context/CallContext.jsx) |
+| **12. UI Fault Isolation (`ErrorBoundary`)** | Wraps React routes so a lazy-load failure or runtime exception displays a clean recovery UI instead of a blank screen. | [`client/src/App.jsx`](client/src/App.jsx) |
+| **13. Automated CI/CD Gatekeeping** | GitHub Actions automatically runs all 9 backend Jest suites (36 tests), ESLint, and the frontend Vite build on every push and PR to `main`. | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
 
 ### Real-Time Event & WebRTC Signaling Flow
 
@@ -280,7 +311,11 @@ Skillora implements an end-to-end Zero-Trust security model across the entire st
 | **Cross-Site Scripting (XSS)** | Sanitizes inbound payloads to strip malicious HTML/JavaScript tags. | `xss-clean` |
 | **Denial of Service (DoS)** | Tiered rate limiters applied to authentication endpoints and AI generation routes. | [`rateLimiter.js`](file:///d:/Projects/Skillora/server/middlewares/rateLimiter.js) |
 | **HTTP Hardening** | Enforces Content Security Policy (CSP), Strict-Transport-Security (HSTS), and Frameguard. | `helmet` |
-| **Schema Validation** | Strict Joi request body validation preventing payload tampering and prototype pollution. | [`validators/`](file:///d:/Projects/Skillora/server/validators) |
+| **Schema Validation** | Strict Joi request body validation preventing payload tampering and prototype pollution. | [`server/validators/`](server/validators) |
+| **Resource Ownership (ABAC)** | Verifies project client/freelancer/participant ownership on escrow, disputes, and deliverables. | [`server/utils/projectAccess.js`](server/utils/projectAccess.js) |
+| **Strict Origin Allowlist** | Locks down Express REST and Socket.io CORS to trusted frontend origins. | [`server/config/cors.js`](server/config/cors.js) |
+| **Webhook Signature Verification** | Verifies `X-Razorpay-Signature` HMAC-SHA256 against raw request bytes. | [`server/services/payment.service.js`](server/services/payment.service.js) |
+| **Request Correlation Tracing** | Attaches `X-Request-ID` across HTTP responses, error payloads, and Winston logs. | [`server/middlewares/requestId.js`](server/middlewares/requestId.js) |
 
 ---
 
@@ -749,18 +784,29 @@ Skillora/
 
 ## 🧪 Testing & Quality Assurance
 
-Skillora enforces strict code quality and linting standards:
+Skillora enforces automated testing, linting, and CI/CD verification on every push to `main` via [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
+
+### Automated Backend Test Suite (`9 Suites, 36 Tests`)
+* `tests/authAndRbac.test.js` — JWT verification, `tokenVersion` (`logout-all`) invalidation, deactivated account blocking, and RBAC guards
+* `tests/projectAccess.test.js` — ABAC project ownership checks on escrow, disputes, deliverables, and production seed blocking
+* `tests/paymentAndEscrow.test.js` — Razorpay signature verification, `transactionId` idempotency, webhook processing, and atomic escrow release
+* `tests/invoice.test.js` — Server-side line-item, tax, discount, and total calculations
+* `tests/cors.test.js` — Origin allowlisting & untrusted origin rejection
+* `tests/requestId.test.js` — `X-Request-ID` generation, preservation, and sanitization
+* `tests/circuitBreaker.test.js` — `CLOSED → OPEN → HALF_OPEN` transitions and timeout enforcement
+* `tests/cache.test.js` — Cache-aside hits, TTL expiration, and prefix invalidation
+* `tests/jobQueue.test.js` — Exponential backoff retries and Dead Letter Queue (DLQ) routing
 
 ```bash
 # ── Backend Testing & Linting ─────────────────────────────────
 cd server
+npm test              # Run all 9 Jest + Supertest suites (36 tests)
 npm run lint          # Execute ESLint static analysis
-npm test              # Run Jest unit & integration test suites
 
 # ── Frontend Quality & Preview ────────────────────────────────
 cd client
 npm run lint          # Run ESLint across React components
-npm run build         # Validate production build compilation
+npm run build         # Validate production Vite build compilation
 npm run preview       # Test production bundle locally
 ```
 
