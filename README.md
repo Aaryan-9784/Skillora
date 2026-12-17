@@ -15,7 +15,7 @@
 [![Express](https://img.shields.io/badge/Backend-Express.js-000000?style=flat-square&logo=express&logoColor=white)](https://expressjs.com/)
 [![MongoDB](https://img.shields.io/badge/Database-MongoDB%208%20Atlas-47A248?style=flat-square&logo=mongodb&logoColor=white)](https://www.mongodb.com/)
 [![Socket.io](https://img.shields.io/badge/Realtime-Socket.io%20%2B%20WebRTC-010101?style=flat-square&logo=socketdotio&logoColor=white)](https://socket.io/)
-[![Gemini AI](https://img.shields.io/badge/AI-Google%20Gemini%201.5-FF6B35?style=flat-square&logo=googlegemini&logoColor=white)](https://ai.google.dev/)
+[![Gemini AI](https://img.shields.io/badge/AI-Google%20Gemini%202.5-FF6B35?style=flat-square&logo=googlegemini&logoColor=white)](https://ai.google.dev/)
 [![Razorpay](https://img.shields.io/badge/Payments-Razorpay%20Escrow-0C2340?style=flat-square&logo=razorpay&logoColor=white)](https://razorpay.com/)
 [![Tailwind CSS](https://img.shields.io/badge/Styling-Tailwind%20CSS%203-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 
@@ -49,7 +49,7 @@ Skillora is fully deployed on production cloud infrastructure with continuous de
 ├───────────────────────────────────┬─────────────────────────────────────────┤
 │  🖥 FRONTEND WEB APP (Vercel)     │  ⚙️ BACKEND API GATEWAY (Render)        │
 │  👉 https://skillora-gamma.vercel.app │  👉 https://skillora-hyf8.onrender.com │
-│  • Interactive React 18 UI        │  • Express REST API (20 Route Groups)   │
+│  • Interactive React 18 UI        │  • Express REST API (21 Route Groups)   │
 │  • Client & Freelancer Portals    │  • Socket.io & WebRTC Signaling Hub     │
 │  • Admin Command Center           │  • Automated Cron Job Schedulers        │
 └───────────────────────────────────┴─────────────────────────────────────────┘
@@ -81,9 +81,10 @@ Skillora is fully deployed on production cloud infrastructure with continuous de
   - [2. Client Portal (`/client/dashboard`)](#2--client-portal-clientdashboard)
   - [3. Admin Command Center (`/admin`)](#3--admin-command-center-admin)
   - [4. Cross-Cutting Capabilities](#4--cross-cutting-capabilities)
-- [System Architecture](#-system-architecture)
+- [System Architecture & Design](#-system-architecture)
   - [High-Level Topology](#high-level-topology)
-  - [System Design Concepts Explained Simply](#-system-design-concepts-explained-simply)
+  - [End-to-End Request Lifecycle](#end-to-end-request-lifecycle)
+  - [System Design Concepts (Real-World Breakdown)](#-system-design-concepts-real-world-breakdown)
   - [Real-Time Event & WebRTC Signaling Flow](#real-time-event--webrtc-signaling-flow)
   - [Payment & Escrow State Machine](#payment--escrow-state-machine)
 - [Security & Compliance Posture](#-security--compliance-posture)
@@ -228,25 +229,62 @@ graph TB
     JobQueue -->|"Retries + DLQ"| NodemailerSMTP
 ```
 
-### 🧠 System Design Concepts Explained Simply
+### End-to-End Request Lifecycle
 
-Anyone reading this repository can understand how **Skillora** works in the real world through these core system design patterns:
+Every API request in Skillora passes through a deterministic, production-hardened pipeline before touching data or returning a response:
 
-| Concept | Plain-English Explanation | Where It Lives |
-| :--- | :--- | :--- |
-| **1. Layered Modular Monolith** | Cleanly separates HTTP routing, validation, business logic, and database schemas (`Routes → Middlewares → Controllers → Services → Models`). | `server/routes/`, `server/controllers/`, `server/services/` |
-| **2. Dual-Token JWT + Silent Refresh Queue** | Access tokens (`15m`) live only in browser RAM; refresh tokens (`7d`) sit in `HttpOnly` cookies. Concurrent `401` calls wait in a queue while one `/auth/refresh` call runs. | [`client/src/services/api.js`](client/src/services/api.js), [`server/middlewares/auth.middleware.js`](server/middlewares/auth.middleware.js) |
-| **3. RBAC + ABAC Ownership Guard** | Checks **both** user role (`freelancer`, `client`, `admin`) **and** whether the user actually owns/participates in that specific project before touching escrow, disputes, or deliverables. | [`server/utils/projectAccess.js`](server/utils/projectAccess.js) |
-| **4. Strict CORS Allowlisting** | Only trusted frontend domains (production Vercel, preview URLs, and localhost) can talk to REST and Socket.io APIs. | [`server/config/cors.js`](server/config/cors.js) |
-| **5. ACID Multi-Document Transactions** | Financial operations (releasing escrow, recording invoice payments) update multiple collections all-or-nothing via `mongoose.startSession()`. | [`server/utils/withTransaction.js`](server/utils/withTransaction.js) |
-| **6. Idempotency & Payment Webhooks** | Server-to-server Razorpay webhooks (`POST /api/payments/razorpay/webhook`) verify `X-Razorpay-Signature` and deduplicate `transactionId` so payments never get missed or doubled. | [`server/services/payment.service.js`](server/services/payment.service.js) |
-| **7. Cache-Aside Pattern (Redis + Fallback)** | Hot marketplace queries check Redis (`ioredis`) first (30s TTL) and fall back cleanly to an in-memory TTL store if `REDIS_URL` is not configured. | [`server/config/redis.js`](server/config/redis.js), [`server/utils/cache.js`](server/utils/cache.js) |
-| **8. Async Job Queue + Exponential Backoff + DLQ** | Payment receipts and deliverable emails run off the HTTP thread, retry automatically with exponential backoff, and log exhausted failures to a Dead Letter Queue. | [`server/utils/jobQueue.js`](server/utils/jobQueue.js) |
-| **9. Circuit Breaker + Timeout Guard** | Protects Gemini AI calls (`CLOSED → OPEN → HALF_OPEN`): if Gemini fails 3 times or hangs >25s, requests fail fast (`503`/`504`) instead of stalling the server. | [`server/utils/circuitBreaker.js`](server/utils/circuitBreaker.js), [`server/services/ai.service.js`](server/services/ai.service.js) |
-| **10. Distributed Tracing (`X-Request-ID`)** | Every HTTP request gets a unique correlation ID via `AsyncLocalStorage`, automatically attached to response headers, error JSON, and every Winston log line. | [`server/middlewares/requestId.js`](server/middlewares/requestId.js), [`server/utils/logger.js`](server/utils/logger.js) |
-| **11. Signaling vs. Media Plane (WebRTC)** | Socket.io relays lightweight SDP/ICE handshake messages; heavy audio/video/screen-share streams flow peer-to-peer. | [`server/config/socket.js`](server/config/socket.js), [`client/src/context/CallContext.jsx`](client/src/context/CallContext.jsx) |
-| **12. UI Fault Isolation (`ErrorBoundary`)** | Wraps React routes so a lazy-load failure or runtime exception displays a clean recovery UI instead of a blank screen. | [`client/src/App.jsx`](client/src/App.jsx) |
-| **13. Automated CI/CD Gatekeeping** | GitHub Actions automatically runs all 9 backend Jest suites (36 tests), ESLint, and the frontend Vite build on every push and PR to `main`. | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
+```
+  Browser (React + ErrorBoundary)
+       │
+       ▼  1. Attaches in-memory JWT; auto-queues 401s for silent refresh
+  Reverse Proxy (Vercel /api/* ──► Render)
+       │
+       ▼  2. Correlation ID (X-Request-ID) assigned via AsyncLocalStorage
+  Security Gateway (CORS Allowlist ──► Helmet ──► Rate Limiter ──► XSS/NoSQL Sanitize)
+       │
+       ▼  3. Auth & Policy Guards (JWT + tokenVersion ──► RBAC Role ──► ABAC Project Ownership)
+  Service Layer
+       ├──► Hot Reads? ──────► Cache-Aside (Redis or In-Memory TTL Fallback)
+       ├──► Money Update? ───► ACID MongoDB Transaction + Idempotency Key
+       ├──► External AI? ────► Circuit Breaker (25s Timeout + Fast-Fail 503)
+       └──► Send Email? ─────► Async Job Queue (Exponential Backoff + DLQ)
+```
+
+---
+
+### 🧠 System Design Concepts (Real-World Breakdown)
+
+Below is how Skillora applies real-world distributed systems and backend engineering concepts, written so anyone can understand **why** each piece exists and **where** it lives:
+
+#### 1. 🔐 Authentication & Zero-Trust Access Control
+* **In-Memory Access Tokens + Refresh Rotation**: Access tokens (`15m`) are never stored in `localStorage` (protecting against XSS theft); they live only in JavaScript memory ([`tokenStore.js`](client/src/services/tokenStore.js)) paired with `HttpOnly` refresh cookies (`7d`).
+* **Concurrent `401` Refresh Queue**: If 5 API calls fail with `401` at the exact same moment, [`api.js`](client/src/services/api.js) pauses all 5 in a queue, runs `/auth/refresh` **once**, and replays all 5 requests with the new token.
+* **Global Session Revocation (`tokenVersion`)**: Clicking "Logout All Devices" increments `user.tokenVersion` in MongoDB, instantly invalidating every active JWT across all browsers ([`auth.middleware.js`](server/middlewares/auth.middleware.js)).
+* **RBAC + Resource Ownership (ABAC)**: Beyond checking roles (`freelancer`, `client`, `admin`), [`projectAccess.js`](server/utils/projectAccess.js) verifies that the caller actually belongs to that specific project before allowing escrow deposits, disputes, or deliverable approvals.
+* **Strict CORS Allowlisting**: [`cors.js`](server/config/cors.js) blocks untrusted external websites from calling REST or Socket.io endpoints.
+
+#### 2. 💳 Financial Safety & Payment Reliability
+* **ACID Multi-Document Transactions**: Releasing escrow updates `Escrow`, credits `User.totalEarnings`, and marks `Project` completed inside a single all-or-nothing MongoDB transaction ([`withTransaction.js`](server/utils/withTransaction.js)). If any step fails, everything rolls back cleanly.
+* **Idempotency (Duplicate Prevention)**: Payments are deduplicated by `transactionId` so network retries or repeated callbacks never double-credit an account ([`payment.service.js`](server/services/payment.service.js)).
+* **Server-to-Server Webhooks**: Even if a user closes their browser right after paying, Razorpay calls `POST /api/payments/razorpay/webhook` directly, verified via raw-body HMAC-SHA256 (`X-Razorpay-Signature`).
+* **State Machines**: Strict status transitions prevent invalid jumps in `Escrow` (`pending → funded → released/refunded/disputed`), `Invoice`, and `Submission`.
+
+#### 3. 🚀 Caching & Asynchronous Background Work
+* **Cache-Aside Pattern (`Redis` + Graceful Fallback)**: Hot marketplace queries use [`cache.js`](server/utils/cache.js) + [`redis.js`](server/config/redis.js) (`ioredis`) with a 30s TTL and prefix invalidation (`delByPrefix`). If `REDIS_URL` is not configured, it seamlessly falls back to an in-memory TTL store.
+* **Async Job Queue + Retries + Dead Letter Queue (DLQ)**: Payment receipts and deliverable emails are enqueued off the HTTP thread via [`jobQueue.js`](server/utils/jobQueue.js). Transient SMTP failures retry automatically with exponential backoff; permanently failed jobs land in the DLQ with full diagnostics.
+* **Scheduled Cron Workers**: Background `node-cron` jobs sweep overdue invoices daily and send meeting reminders ([`server.js`](server/server.js)).
+
+#### 4. 🛡️ Fault Tolerance & Observability
+* **Circuit Breaker + Timeout Guard**: External Gemini AI calls are wrapped in [`circuitBreaker.js`](server/utils/circuitBreaker.js) (`CLOSED → OPEN → HALF_OPEN`). If Gemini fails 3 times or hangs past 25s, the breaker opens for 30s and fails fast (`503`) so slow third-party APIs never freeze the server.
+* **Distributed Request Tracing (`X-Request-ID`)**: [`requestId.js`](server/middlewares/requestId.js) uses Node's `AsyncLocalStorage` to assign a unique correlation ID to every request, automatically attaching it to response headers, error JSON, and every Winston log line ([`logger.js`](server/utils/logger.js)).
+* **UI Fault Isolation (`ErrorBoundary`)**: [`App.jsx`](client/src/App.jsx) wraps all lazy-loaded routes in an `ErrorBoundary` so runtime or chunk-load errors show a clean recovery screen instead of a blank page.
+
+#### 5. ⚡ Real-Time & Peer-to-Peer Media
+* **Room-Based Pub/Sub**: Socket.io partitions users into `user:<id>`, `role:admin`, `role:client`, and `conversation:<id>` rooms for instant presence, typing indicators, and live dashboard updates ([`socket.js`](server/config/socket.js)).
+* **Signaling vs. Media Plane Separation**: Socket.io relays only lightweight WebRTC SDP/ICE signaling messages; actual audio, video, and screen-sharing streams flow directly peer-to-peer ([`CallContext.jsx`](client/src/context/CallContext.jsx)).
+
+#### 6. 🧪 Automated Quality & CI/CD
+* **CI/CD Gatekeeping**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) automatically runs all **9 Jest + Supertest suites (36 tests)**, ESLint, and the Vite production build on every push or pull request to `main`.
 
 ### Real-Time Event & WebRTC Signaling Flow
 
@@ -304,12 +342,12 @@ Skillora implements an end-to-end Zero-Trust security model across the entire st
 
 | Dimension | Defense Mechanism | Implementation File |
 | :--- | :--- | :--- |
-| **Token Theft Protection** | Access tokens are stored exclusively in **JavaScript runtime memory**; never saved in `localStorage` or `sessionStorage`. | [`tokenStore.js`](file:///d:/Projects/Skillora/client/src/services/tokenStore.js) |
-| **Silent Session Rotation** | Refresh tokens reside inside encrypted, `HttpOnly`, `SameSite=Strict`, `Secure` cookies. | [`auth.controller.js`](file:///d:/Projects/Skillora/server/controllers/auth.controller.js) |
-| **Multi-Factor Auth (2FA)** | Time-based OTP (TOTP) verification using standard RFC 6238 algorithms with recovery workflows. | [`auth.routes.js`](file:///d:/Projects/Skillora/server/routes/auth.routes.js) |
+| **Token Theft Protection** | Access tokens are stored exclusively in **JavaScript runtime memory**; never saved in `localStorage` or `sessionStorage`. | [`client/src/services/tokenStore.js`](client/src/services/tokenStore.js) |
+| **Silent Session Rotation** | Refresh tokens reside inside encrypted, `HttpOnly`, `SameSite=Strict`, `Secure` cookies. | [`server/controllers/auth.controller.js`](server/controllers/auth.controller.js) |
+| **Multi-Factor Auth (2FA)** | Time-based OTP (TOTP) verification using standard RFC 6238 algorithms with recovery workflows. | [`server/routes/auth.routes.js`](server/routes/auth.routes.js) |
 | **NoSQL Injection Defense** | Sanitizes user-supplied query operators from MongoDB parameters. | `express-mongo-sanitize` |
 | **Cross-Site Scripting (XSS)** | Sanitizes inbound payloads to strip malicious HTML/JavaScript tags. | `xss-clean` |
-| **Denial of Service (DoS)** | Tiered rate limiters applied to authentication endpoints and AI generation routes. | [`rateLimiter.js`](file:///d:/Projects/Skillora/server/middlewares/rateLimiter.js) |
+| **Denial of Service (DoS)** | Tiered rate limiters applied to authentication endpoints and AI generation routes. | [`server/middlewares/rateLimiter.js`](server/middlewares/rateLimiter.js) |
 | **HTTP Hardening** | Enforces Content Security Policy (CSP), Strict-Transport-Security (HSTS), and Frameguard. | `helmet` |
 | **Schema Validation** | Strict Joi request body validation preventing payload tampering and prototype pollution. | [`server/validators/`](server/validators) |
 | **Resource Ownership (ABAC)** | Verifies project client/freelancer/participant ownership on escrow, disputes, and deliverables. | [`server/utils/projectAccess.js`](server/utils/projectAccess.js) |
@@ -355,7 +393,7 @@ Skillora utilizes 20 relational-modeled MongoDB schemas powered by Mongoose:
 ```
 Frontend:  React 18  •  Vite 5  •  Tailwind CSS 3  •  Zustand  •  Framer Motion  •  @dnd-kit  •  Recharts
 Backend:   Node.js   •  Express.js  •  Socket.io 4  •  Passport.js  •  JWT  •  Mongoose 8  •  Joi
-Data/AI:   MongoDB Atlas  •  Redis  •  Google Gemini 1.5  •  Razorpay SDK  •  Cloudinary CDN  •  Nodemailer
+Data/AI:   MongoDB Atlas  •  Redis  •  Google Gemini 2.5  •  Razorpay SDK  •  Cloudinary CDN  •  Nodemailer
 Hosting:   Vercel (Client SPA)  •  Render (Backend Web Service)  •  MongoDB Atlas (Cloud Cluster)
 ```
 
